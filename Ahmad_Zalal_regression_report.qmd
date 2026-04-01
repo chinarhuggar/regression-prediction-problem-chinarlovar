@@ -1,0 +1,30 @@
+---
+title: "Regression Problem Report"
+subtitle: "Data Science 3 with R (STAT 301-3)"
+author: "Zalal Ahmad"
+pagetitle: "Regression Problem Report Zalal Ahmad"
+date: today
+
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 4
+    toc-location: left
+    embed-resources: true
+    code-fold: false
+    link-external-newwindow: true
+
+execute:
+  warning: false
+
+from: markdown+emoji
+reference-location: margin
+citation-location: margin   
+---
+
+::: {.callout-tip icon="false"}
+## Github Repo Link
+
+[Zalal Ahmad Regression Problem Github Link](https://github.com/stat301-3-2026-spring/regression-prediction-problem-chinarlovar)
+:::
