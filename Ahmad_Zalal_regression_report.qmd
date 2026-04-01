@@ -1,5 +1,5 @@
 ---
-title: "Regression Problem Report"
+title: "Kaggle Regression Problem Report"
 subtitle: "Data Science 3 with R (STAT 301-3)"
 author: "Zalal Ahmad"
 pagetitle: "Regression Problem Report Zalal Ahmad"
