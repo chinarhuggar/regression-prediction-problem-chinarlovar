@@ -17,6 +17,7 @@ format:
 
 execute:
   warning: false
+  echo: false
 
 from: markdown+emoji
 reference-location: margin
@@ -28,3 +29,53 @@ citation-location: margin
 
 [Zalal Ahmad Regression Problem Github Link](https://github.com/stat301-3-2026-spring/regression-prediction-problem-chinarlovar)
 :::
+
+## Introduction
+
+This report describes the development of two predictive models for the STAT 301-3 Kaggle regression competition. The task was to predict the nightly price of Airbnb listings across Chicago, Jersey City, and Washington DC, based on listing features such as location, property type, number of bedrooms, host characteristics, and guest reviews. Predictions were evaluated using Mean Absolute Error (MAE) on a held-out test set of 5,738 listings.
+
+The training data consisted of 8,610 listings with 57 features. The outcome variable, price, was stored as a formatted dollar string (e.g., "\$119.00") and required parsing before modeling. Initial exploratory analysis revealed a highly right-skewed price distribution, with the vast majority of listings priced below \$500 per night. However, a distinct cluster of 48 listings, all belonging to large hotel chains, were priced at either \$40,000 or \$50,000 per night. This bimodal structure posed a fundamental challenge: a single regression model trained on all data would be pulled toward predicting extremely high prices for normal listings, and would also fail to reliably predict the hotel chain prices. Identifying and handling this subgroup separately became the central insight driving both final models.
+
+## Data Preparation
+
+Raw features required substantial preprocessing before modeling. The price outcome variable was parsed from its string format into a numeric value, and response rate and acceptance rate columns stored as percentage strings were similarly parsed. Bathroom information encoded in a text field was converted to a numeric count, with half-bath descriptions handled separately to avoid parsing failures. An indicator for shared bathrooms was also derived.
+
+A set of binary amenity features was engineered from the free-text amenities field by searching for keywords indicating the presence of a pool, gym, parking, washer, air conditioning, hot tub, dedicated workspace, and electric vehicle charger. Additional engineered features included host tenure in days (relative to a reference date), a log-transformed accommodates count, ratios of beds and bathrooms to the number of guests accommodated, an indicator for entire-home listings, a composite review score averaged across rating, cleanliness, and location subscores, a luxury score summing premium amenities, and an availability ratio. Several columns were excluded from modeling due to data quality issues: two night-limit columns contained integer overflow values, a column indicating listing availability was nearly constant at 99.4% TRUE, and free-text columns describing the host and listing were dropped. Date columns were replaced by the derived tenure feature.
+
+All remaining categorical features were converted to factors and processed through a tidymodels recipe that handled novel levels in the test set (several property types and one neighbourhood absent from training), grouped rare categories, applied one-hot encoding, removed zero-variance predictors, and removed highly correlated numeric predictors.
+
+## Model Development
+
+### Exploratory Analysis and Initial Attempts
+
+Initial modeling attempts treated the prediction problem as a straightforward regression on all 8,610 training rows. Both XGBoost and Random Forest models were tuned via five-fold cross-validation with three repeats, using race-ANOVA elimination to reduce computation. Despite achieving reasonable cross-validation MAE, these models scored poorly on the public leaderboard, in the range of 300 to 500 MAE. Diagnostic analysis revealed the cause: the 48 high-price hotel chain listings ($40,000-$50,000) in the training data were also present in the test set, and any model that failed to predict them accurately incurred an enormous penalty. With each such error contributing roughly \$40,000 per listing to the total error, even a handful of misclassified hotel listings could inflate the overall MAE by hundreds of dollars.
+
+Several intermediate strategies were tested, including manually overriding predictions for hotel rooms matching certain neighbourhood and host listing count thresholds, and filtering the training data to exclude high-price listings. While the manual override approach reduced scores to the 220-250 range, none of these strategies fully solved the problem.
+
+### Key Insight: Classification Before Regression
+
+The breakthrough came from recognizing the problem as having two fundamentally different subpopulations. Rather than fitting a single regression model to all listings, the final approach uses a two-stage pipeline:
+
+1. A classification model is trained to identify whether a listing is a high-price outlier (priced at \$40,000 or \$50,000) or a normal listing.
+2. For listings classified as normal, a regression model predicts log-transformed price.
+3. For listings classified as outliers, price is assigned deterministically: listings with zero reviews receive \$40,000, and those with any reviews receive \$50,000. This rule was derived from examining the structure of high-price hotel listings in the training data, where review count was the clearest distinguishing feature between the two price points.
+
+The high-price listings were easily separable from normal listings on the basis of host listing count and review count: hotel chain hosts maintained several thousand active listings on the platform with very few reviews per individual listing, a pattern entirely absent among the 8,562 normal-priced listings. A Random Forest classifier trained on the full feature set achieved 99.98% accuracy on the training data, with only two misclassifications among 8,610 rows.
+
+## Final Models
+
+### Model 1: Classification + XGBoost Regression (Primary Submission)
+
+The first final model uses the two-stage pipeline described above, with a tuned XGBoost gradient boosted tree as the regression component for normal listings. The regression model was trained only on the 8,562 normal-priced listings, with the outcome log-transformed (base 10) to reduce the influence of the remaining skew. Hyperparameters - including the number of trees, learning rate, tree depth, minimum node size, loss reduction, subsampling rate, and number of randomly selected predictors - were tuned over a grid of 30 candidates using race-ANOVA elimination on five-fold cross-validation with three repeats. The best configuration achieved a cross-validation MAE of 0.098 on the log scale.
+
+### Model 2: Classification + Random Forest Regression (Selected Submission)
+
+The second final model uses the same two-stage pipeline and identical feature engineering, but substitutes a tuned Random Forest as the regression component for normal listings. The Random Forest was tuned over 15 candidate hyperparameter combinations for the number of randomly selected predictors and minimum node size, evaluated on the same cross-validation scheme. The best configuration achieved a cross-validation MAE of 0.107 on the log scale.
+
+The Random Forest was selected as the second submission rather than a second XGBoost model because it represents a meaningfully different modeling approach. Both models share the same classification front-end and feature engineering, but differ in their regression algorithm. This provides a hedge against overfitting to the public leaderboard: if the XGBoost model's performance does not generalize well to the private leaderboard, the Random Forest may fare better due to its different inductive bias and averaging mechanism.
+
+## Conclusion
+
+The primary challenge in this regression problem was the presence of a small but high-impact cluster of hotel chain listings priced at \$40,000-\$50,000 per night - prices roughly 200 times higher than the typical listing. Treating this as a two-stage problem (classify outliers, then regress on normal listings) was the key modeling insight that enabled A-range performance. The regression component benefited from log-transforming the outcome, which compressed the remaining price distribution and allowed gradient boosting to fit it more accurately.
+
+Future improvements could explore ensemble methods that blend XGBoost and Random Forest predictions for normal listings, more aggressive feature engineering on text fields such as listing descriptions, or a more sophisticated outlier assignment model that predicts the exact price for hotel chain listings rather than applying a fixed rule.

@@ -171,5 +171,42 @@ cat("Rows:", nrow(submission), "\n")
 
 dir.create("submissions", showWarnings = FALSE)
 write_csv(submission, "submissions/submission_clf_reg.csv")
+ 
+stopCluster(cl) 
 
-stopCluster(cl)
+################## RF MODEL
+
+# RF on normal listings only
+rf_spec <- rand_forest(trees = 1000, mtry = tune(), min_n = tune()) |>
+  set_engine("ranger", num.threads = parallel::detectCores() - 1) |>
+  set_mode("regression")
+
+rf_wf <- workflow() |>
+  add_recipe(reg_rec) |>
+  add_model(rf_spec)
+
+set.seed(3012)
+rf_res <- tune_grid(
+  rf_wf,
+  resamples = folds,
+  grid      = 15,
+  metrics   = metric_set(mae),
+  control   = control_grid(verbose = TRUE, save_pred = TRUE)
+)
+
+cat("RF CV MAE:", show_best(rf_res, metric = "mae", n = 1)$mean, "\n")
+
+final_rf_wf  <- finalize_workflow(rf_wf, select_best(rf_res, metric = "mae"))
+final_rf_fit <- fit(final_rf_wf, data = df_train_normal)
+
+rf_preds <- predict(final_rf_fit, new_data = df_test_normal)$.pred
+
+normal_sub_rf <- df_test_normal |>
+  select(id) |>
+  mutate(predicted = 10^rf_preds)
+
+submission_rf <- bind_rows(normal_sub_rf, outlier_sub) |>
+  arrange(id)
+
+summary(submission_rf$predicted)
+write_csv(submission_rf, "submissions/submission_clf_rf.csv")
